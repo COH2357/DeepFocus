@@ -49,6 +49,27 @@ async function saveAllowances(allowances) {
   await chrome.storage.local.set({ [ALLOWANCE_KEY]: allowances });
 }
 
+async function unlockBlockTabsForSite(site) {
+  if (!site) return;
+  const tabs = await chrome.tabs.query({});
+  for (const tab of tabs) {
+    if (!tab.id || !tab.url || !tab.url.startsWith(BLOCK_PAGE)) continue;
+    let params;
+    try {
+      params = new URL(tab.url).searchParams;
+    } catch (_) {
+      continue;
+    }
+    if ((params.get("site") || "") !== site) continue;
+    const original = params.get("url") || "";
+    if (original) {
+      chrome.tabs.update(tab.id, { url: original }).catch(() => {});
+    } else {
+      chrome.tabs.reload(tab.id).catch(() => {});
+    }
+  }
+}
+
 async function rememberAllowance(site, until, minutes, withinLimit) {
   if (!site || !until) return;
   const allowances = await loadAllowances();
@@ -163,7 +184,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     minutes: Number(message.minutes) || 0,
     reason: message.reason || ""
   }).then((reply) => {
-    if (reply && reply.ok && reply.until) rememberAllowance(reply.site, reply.until, message.minutes, reply.withinLimit).catch(() => {});
+    if (reply && reply.ok) {
+      const grantedSite = reply.site || message.site || "";
+      if (reply.until) rememberAllowance(grantedSite, reply.until, message.minutes, reply.withinLimit).catch(() => {});
+      unlockBlockTabsForSite(grantedSite).catch(() => {});
+    }
     sendResponse(reply || { ok: false, error: "DeepFocus 服务未运行" });
   });
   return true;
